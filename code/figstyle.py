@@ -4,12 +4,11 @@ Every figure script imports this module so that fonts, sizes, colours and mark
 weights are identical across the paper.
 
 Conventions
-  * final-size design: figures are drawn at the width at which they are included
-    (manuscript text width 390 pt = 137.6 mm), so no text is rescaled by LaTeX;
+  * figures use a 137.6 mm design canvas and are scaled to the manuscript column;
   * sans-serif type (Helvetica/Arial), 7 pt body, 6.5 pt ticks, 8 pt bold lowercase
-    panel letters placed outside the top-left corner of each panel;
-  * left/bottom axes only, 0.5 pt lines, outward ticks, no background grid except a
-    hairline reference grid where a value has to be read against it;
+    panel letters placed outside the top-left corner of each panel; all other lettering
+    is lower case with an initial capital (applied on save by `sentence_case`);
+  * left/bottom axes only, 0.5 pt lines, outward ticks, no background grid; explicit reference lines for target values;
   * one colour per method everywhere in the paper (colour-blind-safe Okabe-Ito
     order, validated for adjacent-pair separation); text is always set in ink
     colours, never in a series colour;
@@ -35,7 +34,7 @@ TWO_THIRDS_W = 114.0 * MM
 INK = "#1a1a1a"                    # primary text / axes
 INK2 = "#555555"                   # secondary text, annotations
 RULE = "#b3b3b3"                   # reference lines
-GRID = "#e6e6e6"                   # hairline grid
+GRID = "#c6cbd0"                   # hairline grid
 FILL = "#f2f2f2"                   # neutral shaded regions
 
 # ---- categorical palette: fixed colour per method (never cycled) --------------
@@ -70,7 +69,7 @@ ACTION_COLOR = {"accept": "#9ecae1", "defer": "#4292c6", "abstain": "#08519c"}
 
 # ---- sequential / neutral helpers ---------------------------------------------
 SEQ_BLUES = ["#deebf7", "#9ecae1", "#4292c6", "#08519c"]
-NEUTRAL_DARK, NEUTRAL_MID, NEUTRAL_LIGHT = "#4d4d4d", "#8c8c8c", "#c7c7c7"
+NEUTRAL_DARK, NEUTRAL_MID, NEUTRAL_LIGHT = "#4d4d4d", "#808080", "#b0b0b0"
 
 
 def _pick_font() -> str:
@@ -108,7 +107,7 @@ def use_style() -> None:
         "legend.handletextpad": 0.5, "legend.columnspacing": 1.2,
         "legend.borderaxespad": 0.2, "legend.labelspacing": 0.3,
         "figure.dpi": 150, "savefig.dpi": 600,
-        "savefig.bbox": "tight", "savefig.pad_inches": 0.02,
+        "savefig.bbox": "tight", "savefig.pad_inches": 0.055,
         "pdf.fonttype": 42, "ps.fonttype": 42, "svg.fonttype": "none",
         "figure.facecolor": "white", "axes.facecolor": "white",
     })
@@ -125,8 +124,8 @@ def panel_label(ax, letter: str, dx: float = -0.02, dy: float = 1.04) -> None:
 
 
 def hgrid(ax) -> None:
-    """Hairline horizontal reference grid behind the marks."""
-    ax.yaxis.grid(True, color=GRID, linewidth=0.4, zorder=0)
+    """Keep the background white. Explicit statistical reference lines are separate."""
+    ax.yaxis.grid(False)
     ax.set_axisbelow(True)
 
 
@@ -153,7 +152,7 @@ def mean_ci(values, level: float = 0.95):
 
 
 def seed_dots(ax, x: float, values, color: str, width: float = 0.035, seed: int = 0,
-              size: float = 1.6, alpha: float = 0.45, zorder: int = 3) -> None:
+              size: float = 2.0, alpha: float = 0.52, zorder: int = 3) -> None:
     """Individual runs as small jittered dots (deterministic jitter)."""
     v = np.asarray(values, float)
     rng = np.random.default_rng(seed)
@@ -180,9 +179,44 @@ def method_legend(ax_or_fig, methods, ncol: int | None = None, **kw):
     return ax_or_fig.legend(handles=handles, ncol=ncol or len(methods), **kw)
 
 
+_KEEP_CASE = ("e-BH", "e-value")          # names that keep a lower-case initial
+
+
+def _cap(text: str) -> str:
+    """Lettering rule of Nature: lower-case type with the first letter capitalized."""
+    lead = len(text) - len(text.lstrip())
+    core = text[lead:]
+    if not core or not core[0].islower() or core.startswith(_KEEP_CASE):
+        return text
+    return text[:lead] + core[0].upper() + core[1:]
+
+
+def sentence_case(fig) -> None:
+    """Capitalize the first letter of every label, key entry and category name of `fig`.
+
+    Strings that start with mathematics or a digit, single bold panel letters and the names in
+    `_KEEP_CASE` are left as they are.
+    """
+    import matplotlib.text as mtext
+    fig.canvas.draw()                                  # materialize the tick labels
+    for ax in fig.axes:
+        for axis in (ax.xaxis, ax.yaxis):
+            labels = [t.get_text() for t in axis.get_ticklabels()]
+            capped = [_cap(x) for x in labels]
+            if capped != labels:                       # category names set by hand
+                axis.set_ticks(axis.get_ticklocs())
+                axis.set_ticklabels(capped)
+    for t in fig.findobj(mtext.Text):
+        txt = t.get_text()
+        if len(txt.strip()) == 1 and str(t.get_fontweight()) in ("bold", "700"):
+            continue                                   # panel letters a, b, c
+        t.set_text(_cap(txt))
+
+
 def save(fig, path_without_ext: str, png: bool = True) -> None:
     """Write the vector PDF (and a 300-dpi PNG preview) of a figure."""
     os.makedirs(os.path.dirname(path_without_ext) or ".", exist_ok=True)
+    sentence_case(fig)
     fig.savefig(path_without_ext + ".pdf")
     if png:
         fig.savefig(path_without_ext + ".png", dpi=300)

@@ -346,7 +346,7 @@ def tab_gentd26(S):
     L = [r"\begin{tabular}{llccccc}", r"\toprule",
          r"Transition & Time & $\|\Delta\mu\|_2$ & routing TV pct. & structural & certified & median certified delay (s) \\", r"\midrule"]
     for a in per:
-        kind = "onset" if a["name"].endswith("_onset") else "offset"
+        kind = "quiet onset" if a["name"] == "quiet_onset" else ("onset" if a["name"].endswith("_onset") else "offset")
         md = a["median_delay_cert_s"]
         L.append(f"{kind} & {a['time']} & ${a['shift_l2']:.2f}$ & {num(a['tv_percentile'], 2)} & ${a['hit30_struct']:.1f}$ & ${a['hit30_cert']:.1f}$ & " + ("--" if md is None else f"${md:.0f}$") + r" \\")
     L += [r"\bottomrule", r"\end{tabular}"]

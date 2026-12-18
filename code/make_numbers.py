@@ -125,6 +125,11 @@ def build(S, results=None) -> Numbers:
         vals = [main[sc][g]["ledger_drift"]["mean"] for sc in SCEN if sc in main for g in globals_]
         N.f("nGlobalsDriftLo", min(vals))
         N.f("nGlobalsDriftHi", max(vals))
+        vals = [main[sc][g]["set_drift"]["mean"] for sc in SCEN if sc in main for g in globals_]
+        N.f("nGlobalsSetDriftLo", min(vals))
+        N.f("nGlobalsSetDriftHi", max(vals))
+        sat = max(main[sc][g]["sat"]["mean"] for sc in SCEN if sc in main for g in ("ocgb", "global", "perball", "nexcp", "dtaci"))
+        N.f("nSynthSatMax", math.ceil(sat * 100 - 1e-9) / 100, 2)   # "at most": rounded up
         adaptive = ("ocgb", "global", "perball", "nexcp", "dtaci")
         N.f("nAdaptiveAllDev", up3(max(abs(main[sc][g]["ledger"]["mean"] - 0.9) for sc in SCEN if sc in main for g in adaptive)))
         N.f("nNexcpAllLo", min(main[sc]["nexcp"]["ledger"]["mean"] for sc in SCEN if sc in main))
@@ -238,7 +243,7 @@ def build(S, results=None) -> Numbers:
                     for v in ("gov_k16", "gov_k32", "gov_r10", "gov_off") if v in var for sc in scs]
             N.f(f"nBudgetLoss{tag}", up3(max(loss)))
             dev = [abs(var[v][sc]["ledger_drift"]["mean"] - var["default"][sc]["ledger_drift"]["mean"])
-                   for v in ("gov_k4", "gov_k16", "gov_k32", "gov_r10", "gov_off") if v in var for sc in scs]
+                   for v in ("gov_k4", "gov_k16", "gov_k32", "gov_r1", "gov_r10", "gov_off") if v in var for sc in scs]
             N.f(f"nBudgetDev{tag}", up3(max(dev)))
             dev_all.extend(dev)
         if dev_all:

@@ -67,7 +67,7 @@ def fig_main(R):
             v = vals(runs, ["coverage", s, "ledger_drift"])
             if v:
                 fs.point_ci(ax, i + off[j], v, fs.METHOD_COLOR[s], fs.METHOD_MARKER[s], seed=j)
-    ax.set_ylim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.015)
     ax.set_ylabel("ledger coverage,\ndrifting component")
     fs.target_line(ax, 0.9, "0.90")
     ax = axes[1]
@@ -102,8 +102,9 @@ def fig_dynamics(R, kind="mean", d=2):
     runs = by.get((kind, d, True, "default"), {})
     runs = {k: r for k, r in runs.items() if r.get("curves")}
     fs.use_style()
-    fig, axes = plt.subplots(1, 3, figsize=(fs.FULL_W, 1.95), gridspec_kw={"wspace": 0.42})
+    fig, axes = plt.subplots(1, 3, figsize=(fs.FULL_W, 2.09), gridspec_kw={"wspace": 0.42})
     show = ["static", "perball", "global", "ocgb"]
+    styles = {"static": (0,(4,1,1,1)), "perball": (0,(1,1)), "global": (0,(3,1.2)), "ocgb": "-"}
     if not runs:
         return
     any_run = next(iter(runs.values()))
@@ -114,27 +115,34 @@ def fig_dynamics(R, kind="mean", d=2):
                               r"$\log_{10}$ union volume")):
         for s in show:
             M = np.array([[np.nan if x is None else x for x in r["curves"][key][s]] for r in runs.values()], float)
-            m = np.nanmean(M, 0)
+            # Show the stated window only once all seeds have a complete window.
+            keep = np.isfinite(M).all(axis=0)
+            if key == "ledger":
+                keep &= (t - t[0]) * 1000 + 1 >= 2000
+            times = t[keep]
+            M = M[:, keep]
+            m = np.mean(M, 0)
             n = np.sum(np.isfinite(M), 0)
             sd = np.nanstd(M, 0, ddof=1) if len(M) > 1 else np.zeros_like(m)
             from scipy import stats
             h = stats.t.ppf(0.975, np.maximum(n - 1, 1)) * sd / np.sqrt(np.maximum(n, 1))
-            ax.fill_between(t, m - h, m + h, color=fs.METHOD_COLOR[s], alpha=0.18, linewidth=0)
-            ax.plot(t, m, color=fs.METHOD_COLOR[s], lw=1.0, label=fs.METHOD_LABEL[s])
+            ax.fill_between(times, m - h, m + h, color=fs.METHOD_COLOR[s], alpha=0.15, linewidth=0)
+            ax.plot(times, m, color=fs.METHOD_COLOR[s], ls=styles[s], lw=0.96, label=fs.METHOD_LABEL[s])
         ax.axvline(t_star, color=fs.INK2, lw=0.6, ls=(0, (4, 2)))
         ax.set_xlabel("round ($\\times10^3$)")
         ax.set_ylabel(ylab)
         ax.set_xlim(t[0], t[-1])
+        ax.set_xticks([10, 30, 50])                 # the onset is at 30
         fs.hgrid(ax)
     for ax in axes[:2]:
         fs.target_line(ax, 0.9)
-    axes[0].set_ylim(0.78, 0.96)
+    axes[0].set_ylim(0.75, 0.96)
     axes[0].set_yticks([0.80, 0.85, 0.90, 0.95])
-    axes[1].set_ylim(0.2, 1.0)
-    axes[1].text(t_star + 0.8, 0.23, "onset", fontsize=6, color=fs.INK2, va="bottom")
+    axes[1].set_ylim(0.16, 1.015)
+
     for ax, letter in zip(axes, "abc"):
         fs.panel_label(ax, letter, dx=-0.22)
-    handles = [Line2D([], [], color=fs.METHOD_COLOR[s], lw=1.2, label=fs.METHOD_LABEL[s]) for s in reversed(show)]
+    handles = [Line2D([], [], color=fs.METHOD_COLOR[s], ls=styles[s], lw=1.2, label=fs.METHOD_LABEL[s]) for s in reversed(show)]
     fig.legend(handles=handles, ncol=4, loc="upper center", bbox_to_anchor=(0.5, 1.07))
     fs.save(fig, os.path.join(FIG, "fig_dynamics"))
 
@@ -162,7 +170,7 @@ def fig_gentd26_regime(R):
         return
     fs.use_style()
     show = ["ocgb", "global", "perball", "static"]
-    fig, axes = plt.subplots(1, 2, figsize=(fs.FULL_W, 2.0), gridspec_kw={"wspace": 0.30})
+    fig, axes = plt.subplots(1, 2, figsize=(fs.FULL_W, 2.12), gridspec_kw={"wspace": 0.38})
     off = np.linspace(-0.27, 0.27, len(show))
     for ax, key, ylab in zip(axes, ("ledger_coverage_by_regime", "set_coverage_by_regime"),
                              ("ledger coverage", "set-level coverage")):
@@ -176,7 +184,7 @@ def fig_gentd26_regime(R):
         ax.tick_params(axis="x", length=0)
         ax.set_xlim(-0.5, len(REGIMES) - 0.5)
         ax.set_ylabel(ylab)
-        ax.set_ylim(0.55, 1.0)
+        ax.set_ylim(0.40, 1.015)
         fs.target_line(ax, 0.9, "0.90")
         fs.hgrid(ax)
     for ax, letter in zip(axes, "ab"):
@@ -194,7 +202,7 @@ def fig_gentd26_decouple(R):
     fs.use_style()
     rs = list(runs.values())
     A0 = rs[0]["anchor_eval"]["anchors"]
-    fig, ax = plt.subplots(figsize=(fs.HALF_W, 2.35))
+    fig, ax = plt.subplots(figsize=(fs.HALF_W, 2.42))
     cmap = plt.matplotlib.colors.LinearSegmentedColormap.from_list("b", fs.SEQ_BLUES)
     for k, a0 in enumerate(A0):
         A = [r["anchor_eval"]["anchors"][k] for r in rs]
@@ -208,11 +216,11 @@ def fig_gentd26_decouple(R):
         onset = a0["name"].endswith("_onset")
         ax.scatter([x], [y], s=34, marker="o" if onset else "s", color=cmap(cert), edgecolors=fs.INK,
                    linewidths=0.5, zorder=3)
-        ax.annotate(f"{a0['onset']}", (x, y), xytext=(4, 3), textcoords="offset points", fontsize=6,
+        ax.annotate(f"{a0['onset']}", (x, y), xytext=((-11, -11) if a0["onset"]=="11:22" else (5,4)), textcoords="offset points", fontsize=6,
                     color=fs.INK2)
     ax.set_xlabel(r"state displacement $\|\Delta\mu\|_2$ at the transition")
     ax.set_ylabel("routing reallocation\n(percentile of total variation)")
-    ax.set_ylim(0, 1.05)
+    ax.set_ylim(0, 1.07)
     ax.set_xlim(0, 0.64)
     fs.hgrid(ax)
     sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(0, 1))
@@ -220,6 +228,7 @@ def fig_gentd26_decouple(R):
     cb.set_label("seeds with a certified signal\nwithin 30 min", fontsize=6)
     cb.ax.tick_params(labelsize=6, width=0.4, length=2)
     cb.outline.set_linewidth(0.4)
+    cb.solids.set_rasterized(False)
     handles = [Line2D([], [], marker="o", color="none", mec=fs.INK, mfc="white", ms=4.5, mew=0.5, label="onset"),
                Line2D([], [], marker="s", color="none", mec=fs.INK, mfc="white", ms=4.5, mew=0.5, label="offset")]
     ax.legend(handles=handles, loc="lower right", handletextpad=0.2)
@@ -244,7 +253,7 @@ def fig_detection(R, H=8000):
     """First signal of each channel after the onset: drift runs (filled) and control runs (open)."""
     by = load_synth(R)
     fs.use_style()
-    fig, axes = plt.subplots(1, 4, figsize=(fs.FULL_W, 2.0), sharey=True, gridspec_kw={"wspace": 0.30})
+    fig, axes = plt.subplots(1, 4, figsize=(fs.FULL_W, 2.28), sharey=True, gridspec_kw={"wspace": 0.53})
     for ax, sc in zip(axes, SCEN):
         dr = by.get((sc[0], sc[1], True, "default"), {})
         ct = by.get((sc[0], sc[1], False, "default"), {})
@@ -262,11 +271,12 @@ def fig_detection(R, H=8000):
                        facecolors="none", edgecolors=col, linewidths=0.5, zorder=3)
             if dd:
                 ax.plot([np.median(dd) / 1000.0] * 2, [y + 0.02, y + 0.32], color=fs.INK, lw=0.8, zorder=4)
-            ax.text(1.02, y + 0.16, f"{len(dd)}/{len(d)}", transform=ax.get_yaxis_transform(), fontsize=5.5,
+            ax.text(1.02, y + 0.16, f"{len(dd)}/{len(d)}", transform=ax.get_yaxis_transform(), fontsize=6.25,
                     va="center", ha="left", color=fs.INK, clip_on=False)
-            ax.text(1.02, y - 0.20, f"{len(cc)}/{len(c)}", transform=ax.get_yaxis_transform(), fontsize=5.5,
+            ax.text(1.02, y - 0.20, f"{len(cc)}/{len(c)}", transform=ax.get_yaxis_transform(), fontsize=6.25,
                     va="center", ha="left", color=fs.INK2, clip_on=False)
-        ax.set_xlim(0, H / 1000.0)
+        ax.set_xlim(-0.22, H / 1000.0 + 0.22)
+        ax.set_xticks([0,4,8])
         ax.set_ylim(-0.6, len(CH_ROWS) - 0.4)
         ax.set_yticks(range(len(CH_ROWS)))
         ax.set_yticklabels([lab for _, lab, _ in reversed(CH_ROWS)])
@@ -274,7 +284,7 @@ def fig_detection(R, H=8000):
         ax.set_title(SCEN_SHORT[sc], fontsize=6.5, pad=3)
         for yy in range(len(CH_ROWS) - 1):
             ax.axhline(yy + 0.5, color=fs.GRID, lw=0.4, zorder=0)
-        ax.axvline(2.0, color=fs.GRID, lw=0.4, zorder=0)     # end of the drift ramp
+        ax.axvline(2.0, color=fs.RULE, lw=0.5, ls=(0,(2,2)), zorder=0)     # end of the drift ramp
     handles = [Line2D([], [], marker="o", color="none", mfc=fs.NEUTRAL_DARK, mec="none", ms=3, label="drift run"),
                Line2D([], [], marker="o", color="none", mfc="none", mec=fs.NEUTRAL_DARK, mew=0.5, ms=3, label="control run"),
                Line2D([], [], color=fs.INK, lw=0.8, label="median (drift)")]
@@ -358,13 +368,13 @@ def fig_ablation(R):
     """Inheritance and lifecycle variants: ledger coverage on the drifting component."""
     by = load_synth(R)
     fs.use_style()
-    fig, axes = plt.subplots(1, 2, figsize=(fs.FULL_W, 2.25), gridspec_kw={"wspace": 0.30})
+    fig, axes = plt.subplots(1, 2, figsize=(fs.FULL_W, 2.25), gridspec_kw={"wspace": 0.52})
     groups = [["default", "gate_cold", "gate_geo", "cold_fixed"], ["default", "purity", "decay", "purity_decay"]]
     for ax, variants, letter in zip(axes, groups, "ab"):
         _variant_panel(ax, by, variants, ["coverage", "ocgb", "ledger_drift"], "ledger coverage,\ndrifting component")
-        ax.set_ylim(0.6, 1.0)
+        ax.set_ylim(0.6, 1.015)
         fs.target_line(ax, 0.9, "0.90")
-        fs.panel_label(ax, letter, dx=-0.17)
+        fs.panel_label(ax, letter, dx=-0.17, dy=1.20)          # above the two-row key of the panel
         handles = [Line2D([], [], color=VAR_STYLE[v][1], marker=VAR_STYLE[v][2], ms=3.8, mec="white", mew=0.4, lw=0,
                           label=VAR_STYLE[v][0]) for v in variants]
         ax.legend(handles=handles, ncol=2, loc="lower center", bbox_to_anchor=(0.5, 1.02), columnspacing=0.9,
@@ -412,7 +422,7 @@ def fig_evalue(R):
     """Largest ball-level e-value 6,000 rounds after the onset: drift runs against control runs."""
     by = load_synth(R)
     fs.use_style()
-    fig, ax = plt.subplots(figsize=(fs.HALF_W, 2.0))
+    fig, ax = plt.subplots(figsize=(fs.HALF_W, 2.20))
     for i, sc in enumerate(SCEN):
         for drift, dx, filled in ((True, -0.14, True), (False, 0.14, False)):
             runs = by.get((sc[0], sc[1], drift, "default"), {})
@@ -427,7 +437,7 @@ def fig_evalue(R):
                 ax.scatter(xs, v, s=6, facecolors="none", edgecolors=fs.NEUTRAL_DARK, linewidths=0.5, zorder=3)
     ax.set_yscale("log")
     ax.axhline(1280.0, color=fs.INK2, lw=0.6, ls=(0, (4, 2)))
-    ax.text(1.012, 1280.0, r"$\bar m/\delta_{\mathrm{map}}$", transform=ax.get_yaxis_transform(), fontsize=6,
+    ax.text(1.012, 1280.0, "1,280", transform=ax.get_yaxis_transform(), fontsize=6,
             color=fs.INK2, va="center", ha="left", clip_on=False)
     ax.axhline(1.0, color=fs.RULE, lw=0.5)
     fs.two_level_xaxis(ax, ["$d=2$", "$d=8$", "$d=2$", "$d=8$"], [(0.5, "mean shift"), (2.5, "variance inflation")])
@@ -443,11 +453,11 @@ def fig_governor(R):
     """Slice budget: number of slices and coverage on the drifting component across budgets."""
     by = load_synth(R)
     fs.use_style()
-    order = [("gov_single", "single"), ("gov_k4", "$K_0$=4"), ("default", "default"), ("gov_k16", "$K_0$=16"),
-             ("gov_k32", "$K_0$=32"), ("gov_r10", r"$\rho$=10$^{-3}$"), ("gov_off", "none")]
+    order = [("gov_single", "Single"), ("gov_k4", "4"), ("default", "8"), ("gov_k16", "16"),
+             ("gov_k32", "32"), ("gov_r10", "Fast"), ("gov_off", "Off")]
     fig, axes = plt.subplots(1, 2, figsize=(fs.FULL_W, 2.1), gridspec_kw={"wspace": 0.30})
-    cols = {("mean", 2): fs.NEUTRAL_DARK, ("mean", 8): fs.NEUTRAL_MID, ("var", 2): fs.NEUTRAL_DARK, ("var", 8): fs.NEUTRAL_MID}
-    mks = {("mean", 2): "o", ("mean", 8): "o", ("var", 2): "^", ("var", 8): "^"}
+    cols = {("mean", 2): "#0072B2", ("mean", 8): "#D55E00", ("var", 2): "#0072B2", ("var", 8): "#D55E00"}
+    mks = {("mean", 2): "o", ("mean", 8): "s", ("var", 2): "^", ("var", 8): "D"}
     off = np.linspace(-0.27, 0.27, len(SCEN))
     for ax, path, ylab in zip(axes, (["ocgb", "slices"], ["coverage", "ocgb", "ledger_drift"]),
                               ("slices\n(balls created)", "ledger coverage,\ndrifting component")):
@@ -457,13 +467,14 @@ def fig_governor(R):
                 if x:
                     fs.point_ci(ax, i + off[j], x, cols[sc], mks[sc], dots=False, ms=3.4)
         ax.set_xticks(range(len(order)))
-        ax.set_xticklabels([lab for _, lab in order], rotation=0, fontsize=6)
+        ax.set_xticklabels([lab for _, lab in order], fontsize=6.6)
+        ax.set_xlabel("Bucket capacity or policy")
         ax.tick_params(axis="x", length=0)
         ax.set_xlim(-0.5, len(order) - 0.5)
         ax.set_ylabel(ylab)
         fs.hgrid(ax)
     axes[0].set_yscale("log")
-    axes[1].set_ylim(0.6, 1.0)
+    axes[1].set_ylim(0.6, 1.015)
     fs.target_line(axes[1], 0.9, "0.90")
     handles = [Line2D([], [], marker=mks[sc], color="none", mfc=cols[sc], mec="white", mew=0.4, ms=4,
                       label=SCEN_SHORT[sc]) for sc in SCEN]
@@ -483,7 +494,7 @@ def fig_cost(R):
     if not sc:
         return
     fs.use_style()
-    fig, axes = plt.subplots(1, 3, figsize=(fs.FULL_W, 1.95), gridspec_kw={"wspace": 0.42})
+    fig, axes = plt.subplots(1, 3, figsize=(fs.FULL_W, 2.09), gridspec_kw={"wspace": 0.42})
     col = fs.METHOD_COLOR["ocgb"]
 
     def curve(ax, key_runs, xs):

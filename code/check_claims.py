@@ -253,6 +253,12 @@ def main():
                    (g["global"]["set_by_regime"][regs[0]]["mean"], g["perball"]["set_by_regime"][regs[0]]["mean"])))
     claim("GenTD26: certified signal within 30 minutes of the first storm onset in every seed",
           lambda: (g["anchors"]["per_anchor"][0]["hit30_cert"] == 1.0, g["anchors"]["per_anchor"][0]["hit30_cert"]))
+    claim("GenTD26: the first storm onset has the largest routing change among the transitions; over the storm onsets the "
+          "certified rate is within 5 points of the rate in windows without update activity",
+          lambda: (g["anchors"]["per_anchor"][0]["tv_percentile"]["mean"] > max(x["tv_percentile"]["mean"] for x in g["anchors"]["per_anchor"][1:])
+                   and abs(g["anchors"]["hit30"]["cert"]["mean"] - g["null_windows"]["fa_rate"]["cert"]["mean"]) <= 0.05,
+                   (round(g["anchors"]["hit30"]["cert"]["mean"], 3), round(g["null_windows"]["fa_rate"]["cert"]["mean"], 3),
+                    round(g["anchors"]["base30"]["cert"]["mean"], 3))))
 
     # ---------------------------------------------------------------- ablations
     def v(name, sc, key):
@@ -324,6 +330,11 @@ def main():
           lambda: (all(abs(r(st, "ocgb", "ledger", "gov_single") - 0.9) < abs(r(st, "ocgb", "ledger") - 0.9)
                        and r(st, "ocgb", "volume", "gov_single") > r(st, "ocgb", "volume") for st in ("airlines", "elec2")),
                    [(st, r(st, "ocgb", "ledger", "gov_single"), r(st, "ocgb", "volume", "gov_single") - r(st, "ocgb", "volume")) for st in ("airlines", "elec2")]))
+    claim("single ball on Airlines and Electricity: coverage higher by at most 0.04 and union volume larger by a factor between two and five",
+          lambda: (all(0 < r(st, "ocgb", "ledger", "gov_single") - r(st, "ocgb", "ledger") <= 0.04
+                       and 1.9 <= 10 ** (r(st, "ocgb", "volume", "gov_single") - r(st, "ocgb", "volume")) <= 5.2 for st in ("airlines", "elec2")),
+                   [(st, round(r(st, "ocgb", "ledger", "gov_single") - r(st, "ocgb", "ledger"), 3),
+                     round(10 ** (r(st, "ocgb", "volume", "gov_single") - r(st, "ocgb", "volume")), 2)) for st in ("airlines", "elec2")]))
     claim("single ball on INSECTS: at the target with a smaller volume than the default",
           lambda: (abs(r("insects", "ocgb", "ledger", "gov_single") - 0.9) < 0.002 and r("insects", "ocgb", "volume", "gov_single") < r("insects", "ocgb", "volume"), ""))
     claim("GenTD26 without budget: several hundred slices",
@@ -345,6 +356,44 @@ def main():
     claim("cost: dimension dependence weak up to d = 128 in the median (within 40% of d = 2)",
           lambda: ((lambda d: all(d[k]["us_median"]["mean"] < 1.4 * d[2]["us_median"]["mean"] for k in (8, 32, 128)))({e["d"]: e for e in ov["dimension"]}),
                    [(e["d"], e["us_median"]["mean"], e["us_mean"]["mean"]) for e in ov["dimension"]]))
+
+    # ---------------------------------------------------------------- statements added on 2026-12-18
+    claim("set-level coverage of the drifting component: OCGB above Per-ball-ACI above each global system in every scenario; "
+          "saturation of every adaptive system at most 0.04 on the synthetic streams",
+          lambda: (all(M[sc]["ocgb"]["set_drift"]["mean"] > M[sc]["perball"]["set_drift"]["mean"] > max(M[sc][g]["set_drift"]["mean"] for g in GLOBALS) for sc in SCEN)
+                   and max(M[sc][g]["sat"]["mean"] for sc in SCEN for g in ["ocgb"] + ADAPTIVE) <= 0.04,
+                   [(sc, round(M[sc]["ocgb"]["set_drift"]["mean"], 3), round(M[sc]["perball"]["set_drift"]["mean"], 3),
+                     round(max(M[sc][g]["set_drift"]["mean"] for g in GLOBALS), 3)) for sc in SCEN]))
+    claim("ledger coverage of the drifting component: OCGB above Per-ball-ACI above each global system in every scenario",
+          lambda: (all(M[sc]["ocgb"]["ledger_drift"]["mean"] > M[sc]["perball"]["ledger_drift"]["mean"] > max(M[sc][g]["ledger_drift"]["mean"] for g in GLOBALS) for sc in SCEN), ""))
+    claim("every budget with at least four tokens keeps drifting-component coverage within 0.016 of the default",
+          lambda: (all(abs(v(n, sc, "ledger_drift") - v("default", sc, "ledger_drift")) <= 0.016
+                       for n in ("gov_k4", "gov_k16", "gov_k32", "gov_r1", "gov_r10", "gov_off") for sc in SCEN), ""))
+    claim("gate variants: every significant difference is an increase over the default",
+          lambda: (all(v(vn, sc, "ledger_drift") > v("default", sc, "ledger_drift") for sc, vn in sig["gates"]), sig["gates"]))
+    claim("certified detection in d = 2 within the window: about half of the drift runs (0.40 to 0.60) for both channels",
+          lambda: (all(0.40 <= rate(sc, ch, "drift") <= 0.60 for sc in D2 for ch in ("D2", "ebh")), [(sc, ch, rate(sc, ch, "drift")) for sc in D2 for ch in ("D2", "ebh")]))
+
+    # ---------------------------------------------------------------- data sizes typed by hand in the text
+    def rec(rel):
+        with open(os.path.join(a.results, rel)) as f:
+            return json.load(f)
+
+    claim("data sizes in the text: GenTD26 has 153,376 records from 143 pods over 22.8 hours and 36,046 update events on 132 pods; "
+          "the two largest storms involve 111 and 119 pods; hourly correlation of updates and duty cycle 0.99",
+          lambda: ((lambda g: (g["data"]["n_samples"], g["data"]["n_pods"], g["data"]["span_h"], g["data"]["n_events"], g["data"]["n_event_pods"]) == (153376, 143, 22.8, 36046, 132)
+                    and sorted(e["n_pods"] for e in g["episodes"])[-2:] == [111, 119]
+                    and round(g["event_state_coupling"]["hourly_events_vs_duty_corr"], 2) == 0.99)(rec("gentd26/gentd26_default_s1.json")), ""))
+    claim("data sizes in the text: Electricity 45,312 rows (d = 5), INSECTS 52,848 (d = 33), Airlines 60,000 (d = 2), Yearbook 37,189, CIFAR-10-C streams 60,000 (d = 512)",
+          lambda: ((lambda t: t == {"elec2": (45312, 5), "insects": (52848, 33), "airlines": (60000, 2), "yearbook16": (37189, 16),
+                                    "cifar10c_gaussian_noise": (60000, 512), "cifar10c_fog": (60000, 512)})(
+                    {k: (lambda x: (x["T"], x["d"]))(rec(f"real/real_{k}_default_s1.json"))
+                     for k in ("elec2", "insects", "airlines", "yearbook16", "cifar10c_gaussian_noise", "cifar10c_fog")}), ""))
+
+    claim("GenTD26 transitions: five storm onsets with at least 60 pods, the offsets of two storms and the onset of the quiet night",
+          lambda: ((lambda names, eps: sum(n.startswith("ep") and n.endswith("_onset") for n in names) == 5 and sum(n.startswith("offset_") for n in names) == 2
+                    and names.count("quiet_onset") == 1 and len(names) == 8 and sum(e["n_pods"] >= 60 for e in eps) == 5)(
+                    [x["name"] for x in rec("gentd26/gentd26_default_s1.json")["anchor_eval"]["anchors"]], rec("gentd26/gentd26_default_s1.json")["episodes"]), ""))
 
     n_fail = 0
     for ok, text, info in out:
