@@ -153,12 +153,10 @@ def _bench(stream, seed, out, data_root):
         _, kind, dd = stream.split("_")
         X, warm = make_stream(60000, int(dd[1:]), seed=seed, kind=kind)[0], 1000
     elif stream == "gentd26":
-        import pandas as pd
         from exp_real import default_data_root
-        root = data_root or default_data_root()
-        S = pd.read_parquet(os.path.join(root, "gentd26_stream.parquet"))
-        S = S.sort_values(["ts", "ip"], kind="mergesort")
-        X, warm = S[["f_duty", "f_gpumem", "f_mem"]].to_numpy(float), 5000
+        from gentd26_prep import FEATS, WARMUP, load_stream
+        S, _ = load_stream(data_root or default_data_root(), WARMUP)   # same map as exp_gentd26
+        X, warm = S[FEATS].to_numpy(float), WARMUP
     else:
         from exp_real import load_stream, preprocess
         raw = load_stream(stream, data_root)

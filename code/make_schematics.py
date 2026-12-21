@@ -197,7 +197,7 @@ def fig2():
     pict(cxb, 28.6, "D2 removal")
     ax.text(b2[0] + 2.0, 19.3, "D1 rescales inflated balls", fontsize=6.35, va="center",
             ha="left")
-    ax.text(b2[0] + 2.0, 14.95, "Tokens limit births,\nsplits and merges", fontsize=6.35, va="center", ha="left")
+    ax.text(b2[0] + 2.0, 14.95, "Tokens limit births, splits,\nmerges and D2 replacements", fontsize=6.35, va="center", ha="left")
 
     # box 3: outputs
     x3, w3 = b3
@@ -205,18 +205,18 @@ def fig2():
     ax.plot([x3 + 1.5, x3 + w3 - 1.5], [ysplit, ysplit], color=fs.RULE, lw=0.5, zorder=2)
     ax.text(x3 + 2.0, 43.2, "Prediction before update", fontsize=6.35, va="center", ha="left")
     cx, cy, ro, ri = x3 + 8.6, 36.0, 4.6, 2.9
-    ax.add_patch(Circle((cx, cy), ro, fc=fs.ACTION_COLOR["defer"], ec="none", alpha=0.55, zorder=2))
+    ax.add_patch(Circle((cx, cy), ro, fc=fs.ACTION_COLOR["defer"], ec="none", alpha=0.92, zorder=2))
     ax.add_patch(Circle((cx, cy), ri, fc="white", ec="none", zorder=2))
-    ax.add_patch(Circle((cx, cy), ri, fc=light, ec="none", alpha=0.8, zorder=2))
+    ax.add_patch(Circle((cx, cy), ri, fc=light, ec="none", alpha=0.92, zorder=2))
     ball(ax, (cx, cy), ro, blue, lw=0.9)
-    ball(ax, (cx, cy), ri, fs.ACTION_COLOR["defer"], lw=0.7, ls=(0, (2.5, 1.8)))
+    ball(ax, (cx, cy), ri, blue, lw=0.7, ls=(0, (2.5, 1.8)))
     xl = x3 + 17.5
     for k, (lab, fc, ec) in enumerate([("accept", light, "none"),
                                        ("defer", fs.ACTION_COLOR["defer"], "none"),
                                        ("abstain", "white", fs.NEUTRAL_MID)]):
         yy = 39.2 - 3.2 * k
         ax.add_patch(Rectangle((xl, yy - 0.95), 1.9, 1.9, fc=fc, ec=ec, lw=0.5,
-                               alpha=0.8 if k == 0 else (0.55 if k == 1 else 1.0), zorder=3))
+                               alpha=0.92 if k in (0, 1) else 1.0, zorder=3))
         ax.text(xl + 3.0, yy, lab, fontsize=6.35, va="center", ha="left")
     ax.text(x3 + 2.0, 26.6, "Evidence after update", fontsize=6.35, va="center", ha="left")
     rows = [("o", fs.CHANNEL_COLOR["birth"], "birth or split"),

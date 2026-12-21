@@ -348,22 +348,49 @@ def build(S, results=None) -> Numbers:
             for k, tag in (("struct", "Struct"), ("cert", "Cert")):
                 N.pct(f"nGenHit{tag}", a["hit30"][k]["mean"])
                 N.pct(f"nGenBase{tag}", a["base30"][k]["mean"])
-        nw = g.get("null_windows", {})
+        if a.get("n_tiling_windows"):
+            N.i("nGenTilingWindows", a["n_tiling_windows"])      # 30-min windows tiling the trace
+        nw = g.get("null_windows", {})                           # low-activity windows of that tiling
         if nw.get("fa_rate"):
             N.pct("nGenNullStruct", nw["fa_rate"]["struct"]["mean"])
             N.pct("nGenNullCert", nw["fa_rate"]["cert"]["mean"])
             N.i("nGenNullWindows", nw["n"])
+            ev = [w["n_events"] for w in nw.get("windows", []) if "n_events" in w]
+            if ev:
+                N.i("nGenNullEventsLo", min(ev))
+                N.i("nGenNullEventsHi", max(ev))
         per = a.get("per_anchor") or []
         if per:
-            N.f("nGenFirstShift", per[0]["shift_l2"], 2)
-            N.pct("nGenFirstTvPct", per[0]["tv_percentile"]["mean"])
-            N.f("nGenFirstDelayMin", per[0]["median_delay_cert_s"] / 60.0, 0)
+            f0 = per[0]
+            N.f("nGenFirstShift", f0["shift_l2"], 2)
+            N.pct("nGenFirstTvPct", f0["tv_percentile"]["mean"])
+            N.pct("nGenFirstCert", f0["hit30_cert"])
+            N.pct("nGenFirstStruct", f0["hit30_struct"])
+            if f0.get("median_delay_cert_s") is not None:        # undefined when no seed signals
+                N.f("nGenFirstDelayMin", f0["median_delay_cert_s"] / 60.0, 0)
+            if f0.get("tv_pre_s") is not None:
+                N.i("nGenFirstHistMin", f0["tv_pre_s"] / 60.0)    # routing history after warm-up
+            if f0.get("tv_n_reference") is not None:
+                N.i("nGenTvRefN", f0["tv_n_reference"])
+            hit = [x["shift_l2"] for x in per if x["hit30_cert"] > 0]  # transitions with a certified signal
+            if hit:
+                N.f("nGenCertShiftLo", min(hit), 2)                       # same rounding as Table S6
+                N.f("nGenCertShiftHi", max(hit), 2)
+                frac = [x["hit30_cert"] for x in per if x["hit30_cert"] > 0]
+                N.pct("nGenCertSeedLo", min(frac))
+                N.pct("nGenCertSeedHi", max(frac))
             later = [x["hit30_cert"] for x in per[1:]]
             N.pct("nGenLaterCertLo", min(later))
             N.pct("nGenLaterCertHi", max(later))
             tvl = [x["tv_percentile"]["mean"] for x in per[1:]]
             N.pct("nGenLaterTvLo", min(tvl))
             N.pct("nGenLaterTvHi", max(tvl))
+        cp = g.get("coupling")
+        if cp:
+            N.f("nGenMicroShiftMax", up3(cp["micro_shift_absmax"]))  # warm-up standard deviations
+            if cp.get("micro_shift_std"):
+                N.f("nGenMicroShiftSdLo", min(cp["micro_shift_std"]), 2)   # spread across events
+                N.f("nGenMicroShiftSdHi", max(cp["micro_shift_std"]), 2)
         regs = {"storm(>=50 pods/5min)": "Storm", "mid": "Mid", "quiet(<15)": "Quiet"}
         for sys_ in ("ocgb", "global", "perball"):
             for rk, rt in regs.items():

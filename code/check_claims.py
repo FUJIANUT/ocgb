@@ -248,17 +248,49 @@ def main():
     claim("GenTD26: Global-ACI and Per-ball-ACI ledger at target, set-level below 0.87, lowest in storms",
           lambda: (all(abs(g[s]["ledger"]["mean"] - 0.9) < 0.002 and g[s]["set"]["mean"] < 0.87
                        and min(regs, key=lambda k: g[s]["set_by_regime"][k]["mean"]).startswith("storm") for s in ("global", "perball")), ""))
-    claim("GenTD26: storm set-level coverage of Global-ACI equals that of Per-ball-ACI to three decimals",
-          lambda: (round(g["global"]["set_by_regime"][regs[0]]["mean"], 3) == round(g["perball"]["set_by_regime"][regs[0]]["mean"], 3),
-                   (g["global"]["set_by_regime"][regs[0]]["mean"], g["perball"]["set_by_regime"][regs[0]]["mean"])))
-    claim("GenTD26: certified signal within 30 minutes of the first storm onset in every seed",
-          lambda: (g["anchors"]["per_anchor"][0]["hit30_cert"] == 1.0, g["anchors"]["per_anchor"][0]["hit30_cert"]))
-    claim("GenTD26: the first storm onset has the largest routing change among the transitions; over the storm onsets the "
-          "certified rate is within 5 points of the rate in windows without update activity",
-          lambda: (g["anchors"]["per_anchor"][0]["tv_percentile"]["mean"] > max(x["tv_percentile"]["mean"] for x in g["anchors"]["per_anchor"][1:])
+    per = g["anchors"]["per_anchor"]
+    claim("GenTD26: every run standardizes the features with the first 5,000 records (warm-up prefix)",
+          lambda: (all(v.get("standardization", {}).get("fit") == "warm-up prefix" and v["standardization"]["warmup"] == 5000
+                       for k, v in G.items() if isinstance(v, dict) and "n_seeds" in v),
+                   [(k, (v.get("standardization") or {}).get("fit")) for k, v in G.items() if isinstance(v, dict) and "n_seeds" in v]))
+    claim("GenTD26 (Figure 7 caption): NexCP and DtACI set-level coverage within 0.005 of Global-ACI in every regime",
+          lambda: (all(abs(g[s]["set_by_regime"][k]["mean"] - g["global"]["set_by_regime"][k]["mean"]) <= 0.005 for s in ("nexcp", "dtaci") for k in regs),
+                   max(abs(g[s]["set_by_regime"][k]["mean"] - g["global"]["set_by_regime"][k]["mean"]) for s in ("nexcp", "dtaci") for k in regs)))
+    claim("GenTD26 (Figure 7 caption): every fixed-partition baseline has its lowest set-level coverage, below the target, in storms",
+          lambda: (all(g[s]["set_by_regime"][regs[0]]["mean"] < 0.9 and min(regs, key=lambda k: g[s]["set_by_regime"][k]["mean"]) == regs[0]
+                       for s in ("global", "perball", "static", "nexcp", "dtaci")),
+                   [(s, [round(g[s]["set_by_regime"][k]["mean"], 3) for k in regs]) for s in ("global", "perball", "static", "nexcp", "dtaci")]))
+    claim("GenTD26: within 60 minutes, certified signals follow the onset at 05:57 in every seed and the offset at 11:07 in 80% of "
+          "the seeds, and none follows the first onset or the offset at 05:17",
+          lambda: ((lambda t: t["05:57"] == 1.0 and abs(t["11:07"] - 0.8) < 1e-9 and per[0]["hit60_cert"] == 0.0 and t["05:17"] == 0.0)(
+                       {x["time"]: x["hit60_cert"] for x in per}), [(x["time"], x["hit60_cert"]) for x in per]))
+    claim("GenTD26: the first storm onset lies less than 30 minutes after the warm-up; its routing change and reference use that "
+          "shorter history, and the reference is the same 85-point grid as for the other transitions",
+          lambda: (per[0]["tv_pre_s"] < 1800 and all(x["tv_pre_s"] == 1800 for x in per[1:])
+                   and len({x["tv_n_reference"] for x in per}) == 1, [(x["time"], x["tv_pre_s"], x["tv_n_reference"]) for x in per]))
+    claim("GenTD26: at the first storm onset, structural signals within 30 minutes in every seed and certified signals in none",
+          lambda: (per[0]["hit30_struct"] == 1.0 and per[0]["hit30_cert"] == 0.0, (per[0]["hit30_struct"], per[0]["hit30_cert"])))
+    claim("GenTD26: certified signals within 30 minutes follow only the storm onsets at 11:22, 12:22 and 14:42",
+          lambda: ([x["time"] for x in per if x["hit30_cert"] > 0] == ["11:22", "12:22", "14:42"]
+                   and all(x["name"].startswith("ep") and x["name"].endswith("_onset") for x in per if x["hit30_cert"] > 0),
+                   [(x["time"], x["hit30_cert"]) for x in per]))
+    claim("GenTD26: the four transitions with the largest state displacement are those with the largest routing change; "
+          "none of them, the first onset among them, is followed by a certified signal within 30 minutes",
+          lambda: ((lambda top_shift, top_tv: top_shift == top_tv and per[0]["name"] in top_shift
+                    and all(x["hit30_cert"] == 0 for x in per if x["name"] in top_shift))(
+                       {x["name"] for x in sorted(per, key=lambda x: -x["shift_l2"])[:4]},
+                       {x["name"] for x in sorted(per, key=lambda x: -x["tv_percentile"]["mean"])[:4]}),
+                   [(x["time"], x["shift_l2"], round(x["tv_percentile"]["mean"], 3), x["hit30_cert"]) for x in per]))
+    claim("GenTD26 low-activity windows: windows of the post-warm-up tiling, every overlapped five-minute interval below 15 "
+          "updated pods, each still containing updates; over the onsets the certified rate is within 5 points of the rate in "
+          "these windows (limitations: 'about as frequent')",
+          lambda: (all(w["max_bucket_load"] < 15 and w["n_events"] > 0 for w in g["null_windows"]["windows"])
+                   and 0 < g["null_windows"]["n"] < g["anchors"]["n_tiling_windows"]
                    and abs(g["anchors"]["hit30"]["cert"]["mean"] - g["null_windows"]["fa_rate"]["cert"]["mean"]) <= 0.05,
                    (round(g["anchors"]["hit30"]["cert"]["mean"], 3), round(g["null_windows"]["fa_rate"]["cert"]["mean"], 3),
                     round(g["anchors"]["base30"]["cert"]["mean"], 3))))
+    claim("GenTD26: the event/state coupling statistics are data-only (equal in every seed)",
+          lambda: (g["coupling"]["same_in_all_seeds"], g["coupling"]["micro_shift_mean"]))
 
     # ---------------------------------------------------------------- ablations
     def v(name, sc, key):
@@ -394,6 +426,22 @@ def main():
           lambda: ((lambda names, eps: sum(n.startswith("ep") and n.endswith("_onset") for n in names) == 5 and sum(n.startswith("offset_") for n in names) == 2
                     and names.count("quiet_onset") == 1 and len(names) == 8 and sum(e["n_pods"] >= 60 for e in eps) == 5)(
                     [x["name"] for x in rec("gentd26/gentd26_default_s1.json")["anchor_eval"]["anchors"]], rec("gentd26/gentd26_default_s1.json")["episodes"]), ""))
+
+    claim("GenTD26 constants in the text and Appendix C: five-minute intervals, storms of at least 50 updated pods with gaps of "
+          "at most 10 minutes merged, major storms of at least 60 pods, quiet below 15 pods, 30-minute windows",
+          lambda: (rec("gentd26/gentd26_default_s1.json")["episode_def"] == {"bucket_s": 300, "pod_thr": 50, "gap_buckets": 2,
+                                                                            "major_min_pods": 60, "null_pod_thr": 15, "resp_win_s": 1800},
+                   rec("gentd26/gentd26_default_s1.json")["episode_def"]))
+    claim("GenTD26 low-activity windows (text and Appendix C): on the 30-minute tiling that starts at the end of the warm-up, "
+          "no storm within 30 minutes of any of them; the same windows in every default seed",
+          # summary records only (the public run archive has no trace files); the end of the warm-up is
+          # the first onset minus its routing history, which is shorter than 30 minutes (checked above)
+          lambda: ((lambda runs: (lambda r0, wend: all((w["start_ts"] - wend) % 1800 == 0
+                                                       and not any(e["onset_ts"] - 1800 <= w["start_ts"] + 1800 and w["start_ts"] <= e["end_ts"] + 1800
+                                                                   for e in r0["episodes"]) for w in r0["null_windows"]["windows"])
+                                   and all([w["start_ts"] for w in r["null_windows"]["windows"]] == [w["start_ts"] for w in r0["null_windows"]["windows"]] for r in runs))(
+                        runs[0], (lambda a0: a0["ts"] - a0["tv_pre_s"])(runs[0]["anchor_eval"]["anchors"][0])))(
+                    [rec(f"gentd26/gentd26_default_s{s}.json") for s in range(1, 11)]), ""))
 
     n_fail = 0
     for ok, text, info in out:

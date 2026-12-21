@@ -348,7 +348,9 @@ def tab_gentd26(S):
     for a in per:
         kind = "quiet onset" if a["name"] == "quiet_onset" else ("onset" if a["name"].endswith("_onset") else "offset")
         md = a["median_delay_cert_s"]
-        L.append(f"{kind} & {a['time']} & ${a['shift_l2']:.2f}$ & {num(a['tv_percentile'], 2)} & ${a['hit30_struct']:.1f}$ & ${a['hit30_cert']:.1f}$ & " + ("--" if md is None else f"${md:.0f}$") + r" \\")
+        short = a.get("tv_pre_s") is not None and a["tv_pre_s"] < 1800     # shorter routing history
+        tv = num(a["tv_percentile"], 2) + (r"$^{\dagger}$" if short else "")
+        L.append(f"{kind} & {a['time']} & ${a['shift_l2']:.2f}$ & {tv} & ${a['hit30_struct']:.1f}$ & ${a['hit30_cert']:.1f}$ & " + ("--" if md is None else f"${md:.0f}$") + r" \\")
     L += [r"\bottomrule", r"\end{tabular}"]
     write("tab_gentd26_anchors.tex", L)
 

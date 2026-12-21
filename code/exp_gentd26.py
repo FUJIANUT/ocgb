@@ -3,10 +3,13 @@
 Data (read from `data_root`)
   gentd26_stream.parquet  153,376 pod-state samples from 143 pods (~1-min sampling, 22.8 h):
                           timestamp `ts`, pod id `ip` and the state vector
-                          (f_duty, f_gpumem, f_mem), globally z-scored.
+                          (f_duty, f_gpumem, f_mem).
   gentd26_events.parquet  36,046 pipeline-update events (`ts`, `ip`) on 132 pods.
 Samples are processed in (ts, ip) order. The first WARMUP samples initialise every system;
-the remaining samples form the evaluated stream (one round per sample).
+the remaining samples form the evaluated stream (one round per sample). The features are
+standardized with the mean and standard deviation of the first WARMUP samples
+(gentd26_prep.load_stream, the same map as in the data preparation and the timing run),
+so no statistic of the evaluated stream enters the features.
 
 Configuration
   OCGBParams(seed=seed) with caller-supplied overrides; stored under "config" and "params".
@@ -38,10 +41,17 @@ Evaluation
       (primary) and 2*RESP_WIN_S (secondary) after each anchor, and the ratio of the
       post-anchor signal count to the mean 30-min count over the preceding 2 h. Routing
       response: total-variation distance between OCGB's ball-assignment histograms in the
-      30 min before and after the anchor, with its percentile among the windows of a
-      15-min grid.
-  (c) False alarms on null windows: 30-min windows whose buckets all have
-      load < NULL_POD_THR, outside [onset - RESP_WIN_S, end + RESP_WIN_S] of every episode.
+      RESP_WIN_S after the anchor and the RESP_WIN_S before it, or the shorter history
+      after the warm-up when the anchor lies closer to the warm-up; its percentile is taken
+      among the reference points of a 15-min grid (from RESP_WIN_S after the warm-up to
+      RESP_WIN_S before the end), evaluated with the same two window lengths.
+      Signal rate of the tiling: the evaluated trace is cut into consecutive
+      non-overlapping 30-min windows [w, w + RESP_WIN_S) starting at the end of the
+      warm-up; the rate is the fraction of these windows with at least one signal.
+  (c) Low-activity windows: the windows of that tiling in which every 5-min bucket the
+      window overlaps has load < NULL_POD_THR and which do not meet
+      [onset - RESP_WIN_S, end + RESP_WIN_S] of any episode. They still contain update
+      events (counted per window); their signal rate is descriptive, not an error rate.
   (d) Localization around the focus anchor (the major-episode onset with the most pods
       among those at least 1 h after warm-up): routing of the updated pods' samples before
       and after the anchor, the balls involved, and theta / e-value traces sampled every
@@ -67,11 +77,10 @@ import numpy as np
 import pandas as pd
 
 from exp_common import make_baselines, ocgb_balls, to_jsonable, union_volume
+from gentd26_prep import EVENTS_FILE, FEATS, STREAM_FILE, WARMUP, load_stream
 from ocgb import OCGB, OCGBParams
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STREAM_FILE = "gentd26_stream.parquet"
-EVENTS_FILE = "gentd26_events.parquet"
 
 SYSTEMS = ("ocgb", "global", "perball", "static", "nexcp", "dtaci")   # fixed processing order
 ACTIONS = ("accept", "defer", "abstain")
@@ -80,14 +89,13 @@ SIGNAL_SETS = {"struct": ("birth", "split"),
                "cert": ("D2", "ebh"),
                "all": ("birth", "split", "D2", "ebh")}
 
-FEATS = ["f_duty", "f_gpumem", "f_mem"]
-WARMUP = 5000          # samples that initialise every system
+STANDARDIZE = "warmup"  # features standardized by the first WARMUP samples (gentd26_prep)
 BUCKET = 300           # 5-min event-aggregation buckets
 EP_THR = 50            # distinct updated pods per bucket for an episode bucket
 EP_GAP = 2             # gap-merge (buckets)
 MAJOR_MIN_PODS = 60    # distinct updated pods of a major episode
 RESP_WIN_S = 1800      # response window after an anchor (s)
-NULL_POD_THR = 15      # every bucket of a null window stays below this load
+NULL_POD_THR = 15      # quiet-regime load; every bucket of a low-activity window stays below it
 QUIET_FROM_S = 12 * 3600   # the quiet-onset search starts this long after the first sample
 QUIET_RUN = 6          # consecutive calm buckets that open the quiet night
 TV_GRID_S = 900        # spacing of the reference routing-TV windows (s)
@@ -255,7 +263,7 @@ def run_gentd26(seed: int = 1, variant: str = "default", overrides: dict | None 
                 systems: tuple[str, ...] = SYSTEMS) -> dict:
     """Run the GenTD26 case study for one seed and configuration and return the summary.
 
-    OCGB always runs (the anchor, null-window, localization and structure analyses are
+    OCGB always runs (the anchor, low-activity-window, localization and structure analyses are
     defined on it); `systems` selects the baselines that run alongside it on the same
     stream. If the summary file exists and `force` is False, the stored summary is
     returned. The returned summary has strict-JSON types (string keys).
@@ -271,7 +279,7 @@ def run_gentd26(seed: int = 1, variant: str = "default", overrides: dict | None 
     data_root, out = resolve_dirs(data_root, out)
     f_sum, f_tr = output_paths(out, variant, seed)
     config = _plain({"seed": seed, "variant": variant, "overrides": dict(overrides or {}),
-                     "systems": names})
+                     "systems": names, "standardize": STANDARDIZE})
     if os.path.exists(f_sum) and not force:
         with open(f_sum) as f:
             cached = json.load(f)
@@ -281,8 +289,7 @@ def run_gentd26(seed: int = 1, variant: str = "default", overrides: dict | None 
         return cached
 
     # ---------------- data -----------------------------------------------------------
-    S = (pd.read_parquet(os.path.join(data_root, STREAM_FILE))
-         .sort_values(["ts", "ip"], kind="mergesort").reset_index(drop=True))
+    S, scaling = load_stream(data_root, WARMUP)    # (ts, ip) order, warm-up standardization
     E = pd.read_parquet(os.path.join(data_root, EVENTS_FILE))
     t0, t1 = int(S["ts"].min()), int(S["ts"].max())
     ts_arr = S["ts"].values.astype(np.int64)
@@ -448,11 +455,11 @@ def run_gentd26(seed: int = 1, variant: str = "default", overrides: dict | None 
         st = sig_ts_by[nm]
         return int(np.searchsorted(st, hi) - np.searchsorted(st, lo))
 
-    # routing response: TV distance between OCGB's ball-assignment histograms in the
-    # `half` seconds before and after a time point
-    def tv_at(ts_a, half=RESP_WIN_S, top=0):
-        pre = bids[(ts_stream >= ts_a - half) & (ts_stream < ts_a)]
-        post = bids[(ts_stream > ts_a) & (ts_stream <= ts_a + half)]
+    # routing response: TV distance between OCGB's ball-assignment histograms in the `pre`
+    # seconds before and the `post` seconds after a time point (evaluated rounds only)
+    def tv_at(ts_a, pre_s=RESP_WIN_S, post_s=RESP_WIN_S, top=0):
+        pre = bids[(ts_stream >= ts_a - pre_s) & (ts_stream < ts_a)]
+        post = bids[(ts_stream > ts_a) & (ts_stream <= ts_a + post_s)]
         if len(pre) < 200 or len(post) < 200:
             return None, None
         ids = np.union1d(pre, post)
@@ -466,10 +473,19 @@ def run_gentd26(seed: int = 1, variant: str = "default", overrides: dict | None 
                        "share_post": round(float(h_post[j]), 3)} for j in o]
         return tv, movers
 
-    tv_base = [tv for tv in (tv_at(w)[0] for w in
-                             np.arange(warm_end_ts + RESP_WIN_S, t1 - RESP_WIN_S, TV_GRID_S))
-               if tv is not None]
-    tv_base_arr = np.array(sorted(tv_base))
+    # reference points: a 15-min grid from RESP_WIN_S after the warm-up to RESP_WIN_S before
+    # the end. An anchor with less than RESP_WIN_S of routing history after the warm-up is
+    # compared with the grid evaluated with that same shorter history.
+    tv_grid = np.arange(warm_end_ts + RESP_WIN_S, t1 - RESP_WIN_S, TV_GRID_S)
+    tv_refs = {}
+
+    def tv_reference(pre_s):
+        if pre_s not in tv_refs:
+            tv_refs[pre_s] = np.array(sorted(tv for tv in (tv_at(w, pre_s)[0] for w in tv_grid)
+                                             if tv is not None))
+        return tv_refs[pre_s]
+
+    tv_base_arr = tv_reference(RESP_WIN_S)
 
     for a in anchors:
         for nm, kinds in SIGNAL_SETS.items():
@@ -483,29 +499,43 @@ def run_gentd26(seed: int = 1, variant: str = "default", overrides: dict | None 
             pre_rate = count_in(nm, a["ts"] - 4 * RESP_WIN_S, a["ts"]) / 4.0
             a[f"rate_ratio_{nm}"] = (round(len(hit) / pre_rate, 2) if pre_rate > 0
                                      else (float("inf") if hit else None))
-        tv, movers = tv_at(a["ts"], top=5)
+        pre_s = int(min(RESP_WIN_S, a["ts"] - warm_end_ts))   # routing history after warm-up
+        tv, movers = tv_at(a["ts"], pre_s, top=5) if pre_s > 0 else (None, None)
+        ref = tv_reference(pre_s) if tv is not None else np.array([])
+        a["tv_pre_s"] = pre_s
         a["tv_routing"] = round(tv, 4) if tv is not None else None
-        a["tv_percentile"] = (round(float(np.searchsorted(tv_base_arr, tv) / len(tv_base_arr)), 3)
-                              if tv is not None and len(tv_base_arr) else None)
+        a["tv_percentile"] = (round(float(np.searchsorted(ref, tv) / len(ref)), 3)
+                              if tv is not None and len(ref) else None)
+        a["tv_n_reference"] = int(len(ref))
         a["tv_top_movers"] = movers
     onset_anchors = [a for a in anchors if a["name"].endswith("_onset")
                      or a["name"] == "quiet_onset"]
     hitsets = {nm: [a for a in onset_anchors if a[f"hit_{nm}"]] for nm in SIGNAL_SETS}
-    # fraction of the non-overlapping post-warm-up 30-min windows with >= 1 signal
+    # tiling of the evaluated trace: consecutive non-overlapping 30-min windows
+    # [w, w + RESP_WIN_S) from the end of the warm-up; fraction with >= 1 signal
     wins = np.arange(warm_end_ts, t1 - RESP_WIN_S, RESP_WIN_S)
     base_hit = {nm: float(np.mean([count_in(nm, w, w + RESP_WIN_S) > 0 for w in wins]))
                 for nm in SIGNAL_SETS}
 
-    # ---------------- (c) null-window false alarms -------------------------------------
+    # ---------------- (c) low-activity windows (stored under "null_windows") ---------
+    # windows of the tiling in which every bucket overlapped by [w, w + RESP_WIN_S) has
+    # load < NULL_POD_THR and which do not meet [onset - RESP_WIN_S, end + RESP_WIN_S] of
+    # any episode; the signal rate on them is descriptive (they still contain updates)
     margins = [(e["onset_ts"] - RESP_WIN_S, e["end_ts"] + RESP_WIN_S) for e in episodes]
+    ev_ts = np.sort(E["ts"].values.astype(np.int64))
     null_windows, fa_windows = [], {nm: [] for nm in SIGNAL_SETS}
-    for w in np.arange(warm_end_ts + BUCKET, t1 - RESP_WIN_S, RESP_WIN_S):
-        b0, b1 = int((w - t0) // BUCKET), int((w + RESP_WIN_S - t0) // BUCKET)
-        if b1 >= len(pods_per_bucket) or (pods_per_bucket[b0:b1] >= NULL_POD_THR).any():
+    for w in wins:
+        b0 = int((w - t0) // BUCKET)
+        b1 = int((w + RESP_WIN_S - 1 - t0) // BUCKET)       # last bucket the window overlaps
+        if b1 >= len(pods_per_bucket) or (pods_per_bucket[b0:b1 + 1] >= NULL_POD_THR).any():
             continue
         if any(lo <= w + RESP_WIN_S and w <= hi for lo, hi in margins):
             continue
-        row = {"start": fmt(w)}
+        in_w = E[(E["ts"] >= w) & (E["ts"] < w + RESP_WIN_S)]
+        row = {"start": fmt(w), "start_ts": int(w),
+               "max_bucket_load": int(pods_per_bucket[b0:b1 + 1].max()),
+               "n_events": int(np.searchsorted(ev_ts, w + RESP_WIN_S) - np.searchsorted(ev_ts, w)),
+               "n_event_pods": int(in_w["ip"].nunique())}
         for nm in SIGNAL_SETS:
             row[f"n_signals_{nm}"] = count_in(nm, w, w + RESP_WIN_S)
             if row[f"n_signals_{nm}"]:
@@ -588,7 +618,7 @@ def run_gentd26(seed: int = 1, variant: str = "default", overrides: dict | None 
         "data": {"n_samples": len(X), "n_pods": int(S["ip"].nunique()),
                  "span_h": round((t1 - t0) / 3600, 2), "warmup": WARMUP, "n_eval": n_eval,
                  "warmup_end": fmt(warm_end_ts), "n_events": len(E),
-                 "n_event_pods": int(E["ip"].nunique())},
+                 "n_event_pods": int(E["ip"].nunique()), "standardization": scaling},
         "params": asdict(p),
         "timing": {"ocgb_update_s": round(t_upd, 3),
                    "ocgb_throughput_per_s": round(n_eval / t_upd, 1) if t_upd > 0 else None,
@@ -624,12 +654,19 @@ def run_gentd26(seed: int = 1, variant: str = "default", overrides: dict | None 
                              "median": round(float(np.median(tv_base_arr)), 4),
                              "p90": round(float(np.percentile(tv_base_arr, 90)), 4)}
                             if len(tv_base_arr) else None),
+            "tv_reference": {"grid_s": TV_GRID_S, "n_grid": int(len(tv_grid)),
+                             "by_pre_s": {str(k): {"n": int(len(v)),
+                                                   "median": (round(float(np.median(v)), 4)
+                                                              if len(v) else None)}
+                                          for k, v in sorted(tv_refs.items())}},
+            "n_tiling_windows": int(len(wins)),
             "mean_delay_s": {nm: (round(float(np.mean([a[f"delay_s_{nm}"] for a in hitsets[nm]])), 1)
                                   if hitsets[nm] else None) for nm in SIGNAL_SETS},
             "baseline_30min_window_signal_rate": {nm: round(base_hit[nm], 3)
                                                   for nm in SIGNAL_SETS},
         },
-        "null_windows": {"n": len(null_windows),
+        "null_windows": {"definition": "low-activity windows of the post-warm-up tiling",
+                         "n": len(null_windows),
                          "n_false_alarm": {nm: len(fa_windows[nm]) for nm in SIGNAL_SETS},
                          "fa_rate": {nm: round(len(fa_windows[nm]) / max(len(null_windows), 1), 3)
                                      for nm in SIGNAL_SETS},
@@ -700,7 +737,7 @@ def _report(summary: dict) -> None:
     print("onset hit rate, 30 min:", ae["onset_hit_rate"])
     print("onset hit rate, 60 min:", ae["onset_hit_rate_60min"])
     print("30-min window signal rate:", ae["baseline_30min_window_signal_rate"])
-    print(f"null windows (n={nw['n']}) false-alarm rate:", nw["fa_rate"])
+    print(f"low-activity windows (n={nw['n']}) signal rate:", nw["fa_rate"])
     print(f"OCGB slices={st['n_slices']} alive={st['n_alive_final']} "
           f"budget_bound={_fmt(st['budget_bound'], '.4f')} "
           f"max_ledger_ratio={_fmt(st['max_ledger_ratio'], '.3f')} "

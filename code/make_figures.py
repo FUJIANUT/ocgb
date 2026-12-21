@@ -193,6 +193,9 @@ def fig_gentd26_regime(R):
     fs.save(fig, os.path.join(FIG, "fig_gentd26_regime"))
 
 
+LABEL_POS = {"11:07": ((0, -12), "center"), "11:22": ((-6, -3), "right")}   # (offset in points, alignment)
+
+
 def fig_gentd26_decouple(R):
     """Regime transitions: state displacement against routing reallocation, shaded by the
     fraction of seeds with a certified signal within 30 minutes."""
@@ -204,6 +207,7 @@ def fig_gentd26_decouple(R):
     A0 = rs[0]["anchor_eval"]["anchors"]
     fig, ax = plt.subplots(figsize=(fs.HALF_W, 2.42))
     cmap = plt.matplotlib.colors.LinearSegmentedColormap.from_list("b", fs.SEQ_BLUES)
+    x_max = max([(a0.get("shift") or {}).get("l2") or 0 for a0 in A0] + [0.58])
     for k, a0 in enumerate(A0):
         A = [r["anchor_eval"]["anchors"][k] for r in rs]
         x = (a0.get("shift") or {}).get("l2")
@@ -216,12 +220,13 @@ def fig_gentd26_decouple(R):
         onset = a0["name"].endswith("_onset")
         ax.scatter([x], [y], s=34, marker="o" if onset else "s", color=cmap(cert), edgecolors=fs.INK,
                    linewidths=0.5, zorder=3)
-        ax.annotate(f"{a0['onset']}", (x, y), xytext=((-11, -11) if a0["onset"]=="11:22" else (5,4)), textcoords="offset points", fontsize=6,
-                    color=fs.INK2)
+        offset, ha = LABEL_POS.get(a0["onset"], ((5, 4), "left"))   # labels clear of nearby markers
+        ax.annotate(f"{a0['onset']}", (x, y), xytext=offset, textcoords="offset points", fontsize=6,
+                    color=fs.INK2, ha=ha)
     ax.set_xlabel(r"state displacement $\|\Delta\mu\|_2$ at the transition")
     ax.set_ylabel("routing reallocation\n(percentile of total variation)")
     ax.set_ylim(0, 1.07)
-    ax.set_xlim(0, 0.64)
+    ax.set_xlim(0, round(1.1 * x_max + 0.005, 2))
     fs.hgrid(ax)
     sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(0, 1))
     cb = fig.colorbar(sm, ax=ax, fraction=0.045, pad=0.03)
@@ -287,7 +292,7 @@ def fig_detection(R, H=8000):
         ax.axvline(2.0, color=fs.RULE, lw=0.5, ls=(0,(2,2)), zorder=0)     # end of the drift ramp
     handles = [Line2D([], [], marker="o", color="none", mfc=fs.NEUTRAL_DARK, mec="none", ms=3, label="drift run"),
                Line2D([], [], marker="o", color="none", mfc="none", mec=fs.NEUTRAL_DARK, mew=0.5, ms=3, label="control run"),
-               Line2D([], [], color=fs.INK, lw=0.8, label="median (drift)")]
+               Line2D([], [], marker="|", color="none", mec=fs.INK, mew=1.1, ms=6.0, label="median (drift)")]
     fig.legend(handles=handles, ncol=3, loc="upper center", bbox_to_anchor=(0.5, 1.09))
     fig.supxlabel("rounds after onset ($\\times10^3$)", fontsize=7, y=-0.03)
     fs.save(fig, os.path.join(FIG, "fig_detection"))

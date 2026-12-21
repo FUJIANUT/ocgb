@@ -323,11 +323,20 @@ def gentd26_tables(R):
             "inherit_frac": ci([x["slice_stats"]["n_inherit"] / max(x["slice_stats"]["gate"]["n"], 1) for x in st], 3),
             "max_evalue_median": float(np.median([x["max_certified_evalue"] or 0 for x in st]))}
         ae = [r["anchor_eval"] for r in rs]
+        n_on = ae[0]["n_onset_anchors"]
+        n_tile = ae[0].get("n_tiling_windows")
         row["anchors"] = {
-            "n_onset_anchors": ae[0]["n_onset_anchors"],
+            "n_onset_anchors": n_on,
             "hit30": {k: ci([a["onset_hit_rate"][k] for a in ae], 3) for k in ("struct", "cert", "all")},
             "hit60": {k: ci([a["onset_hit_rate_60min"][k] for a in ae], 3) for k in ("struct", "cert", "all")},
-            "base30": {k: ci([a["baseline_30min_window_signal_rate"][k] for a in ae], 3) for k in ("struct", "cert", "all")}}
+            "base30": {k: ci([a["baseline_30min_window_signal_rate"][k] for a in ae], 3) for k in ("struct", "cert", "all")},
+            # counts behind the rates: onsets x seeds and tiling windows x seeds
+            "n_hit30": {k: int(round(sum(a["onset_hit_rate"][k] * n_on for a in ae))) for k in ("struct", "cert", "all")},
+            "n_cases30": n_on * len(ae),
+            "n_tiling_windows": n_tile,
+            "n_base_hit": ({k: int(round(sum(a["baseline_30min_window_signal_rate"][k] * n_tile for a in ae)))
+                            for k in ("struct", "cert", "all")} if n_tile else None),
+            "tv_reference": ae[0].get("tv_reference")}
         per = []
         for k, a0 in enumerate(ae[0]["anchors"]):
             A = [a["anchors"][k] for a in ae]
@@ -335,6 +344,7 @@ def gentd26_tables(R):
             per.append({
                 "name": a0["name"], "time": a0.get("onset"), "n_pods": a0.get("n_pods"),
                 "shift_l2": (a0.get("shift") or {}).get("l2"),
+                "tv_pre_s": a0.get("tv_pre_s"), "tv_n_reference": a0.get("tv_n_reference"),
                 "tv_percentile": ci([x["tv_percentile"] for x in A if x.get("tv_percentile") is not None], 3),
                 "hit30_struct": float(np.mean([bool(x["hit_struct"]) for x in A])),
                 "hit30_cert": float(np.mean([bool(x["hit_cert"]) for x in A])),
@@ -344,9 +354,25 @@ def gentd26_tables(R):
                 "median_delay_cert_s": float(np.median(dl("delay_s_cert"))) if dl("delay_s_cert") else None})
         row["anchors"]["per_anchor"] = per
         if "null_windows" in rs[0]:
-            row["null_windows"] = {"n": rs[0]["null_windows"]["n"],
+            nw0 = rs[0]["null_windows"]
+            row["null_windows"] = {"n": nw0["n"],                 # low-activity windows (seed-independent)
                                    "fa_rate": {k: ci([r["null_windows"]["fa_rate"][k] for r in rs], 3)
-                                               for k in ("struct", "cert", "all")}}
+                                               for k in ("struct", "cert", "all")},
+                                   "n_hit": {k: int(sum(r["null_windows"]["n_false_alarm"][k] for r in rs))
+                                             for k in ("struct", "cert", "all")},
+                                   "n_cases": nw0["n"] * len(rs),
+                                   "windows": [{key: w[key] for key in ("start", "n_events", "n_event_pods", "max_bucket_load")
+                                                if key in w} for w in nw0["windows"]]}
+        if "event_state_coupling" in rs[0]:
+            c0 = rs[0]["event_state_coupling"]                  # the same in every seed (data only)
+            row["coupling"] = {"hourly_corr": c0["hourly_events_vs_duty_corr"],
+                               "micro_shift_mean": c0["per_event_micro_shift_mean"],
+                               "micro_shift_absmax": max(abs(v) for v in c0["per_event_micro_shift_mean"]),
+                               "micro_shift_std": c0["per_event_micro_shift_std"],   # spread across events
+                               "n_events_sampled": c0["n_events_sampled"],
+                               "same_in_all_seeds": all(r["event_state_coupling"] == c0 for r in rs)}
+        if "standardization" in rs[0].get("data", {}):
+            row["standardization"] = rs[0]["data"]["standardization"]
         out[variant] = row
     return out
 
